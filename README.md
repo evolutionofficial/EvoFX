@@ -1,7 +1,7 @@
 # EvoFX
 Modul efek untuk EvoStudio (C++17, header-only, tanpa JUCE). Semua ditulis sendiri, tidak menyalin kode GPL.
 
-Isi: `Delay`, `ParametricEq` (8 band), `Compressor` (transparan).
+Isi: `Delay` (tempo sync, width, modulation, ducking), `ParametricEq` (8 band, slope 12-48 dB/oct), `Analyzer` (spektrum), `Compressor` (transparan).
 
 Pakai: `prepare(sampleRate)` sekali, lalu `process(channels, numChannels, numSamples)`. Maksimal stereo.
 `setParams` / `setBand` dipanggil dari thread audio (atau sebelum audio jalan).
