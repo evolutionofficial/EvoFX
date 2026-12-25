@@ -109,6 +109,7 @@ private:
         }
         Coefs design(double sr, double useQ) const {
             const double w = 2.0 * kPi * std::exp(f.value) / sr, cs = std::cos(w);
+            if (band.type == Type::LowShelf || band.type == Type::HighShelf) useQ = std::min(useQ, 2.0);   // avoids wild resonance
             const double A = std::pow(10.0, g.value / 40.0), al = std::sin(w) / (2.0 * useQ);
             const double sq = 2.0 * std::sqrt(A) * al;
             double n0 = 1, n1 = 0, n2 = 0, d0 = 1, d1 = 0, d2 = 0;

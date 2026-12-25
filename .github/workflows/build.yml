@@ -1,0 +1,30 @@
+name: build
+on:
+  push:
+    branches: [main, semua-efek]
+  workflow_dispatch:
+jobs:
+  plugins:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -DEVOFX_PLUGINS=ON -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir -p out
+          find build -type d \( -name "*.vst3" -o -name "*.component" \) -path "*_artefacts*" -prune -exec cp -R {} out/ \;
+          ls out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EvoFX-${{ runner.os }}
+          path: out
