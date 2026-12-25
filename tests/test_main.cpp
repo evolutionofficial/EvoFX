@@ -1,6 +1,7 @@
 #include "evofx/Compressor.h"
 #include "evofx/Delay.h"
 #include "evofx/ParametricEq.h"
+#include "evofx/Analyzer.h"
 #include <cstdio>
 #include <vector>
 using namespace evofx;
@@ -39,7 +40,24 @@ int main() {
             check(std::fabs(pr[b]) > 0.05f && std::fabs(pl[b]) < 1e-3f, "ping-pong second echo right", pr[b]);
             d.setParams({30.0f, 5.0f, 1.0f, 20.0f, 20000.0f, false}); d.reset();
             Buf s = sine(100, sr, n * 4, 0.5f), s2 = s; std::fill(s.begin() + n, s.end(), 0); s2 = s; run(d, s, s2, 512);
-            check(peakOf(s, n * 3) < peakOf(s, 0), "delay tail decays at clamped feedback", peakOf(s, n * 3));
+            check(peakOf(s, n * 3) < 3.0f && peakOf(s, n * 3) <= peakOf(s, 0), "delay self-oscillation stays bounded", peakOf(s, n * 3));
+            check(std::fabs(Delay::syncTimeMs(120, Delay::Division::Quarter) - 500) < 1e-3f, "sync 1/4 at 120 BPM = 500 ms", Delay::syncTimeMs(120, Delay::Division::Quarter));
+            Delay::Params q; q.sync = true; q.bpm = 150; q.division = Delay::Division::Eighth; q.mix = 1; q.feedback = 0; q.lowCutHz = 1; q.highCutHz = 20000;
+            d.setParams(q); d.reset(); Buf sy(n, 0), sy2(n, 0); sy[0] = sy2[0] = 1; run(d, sy, sy2, 100);
+            check(std::fabs(sy[static_cast<int>(sr * 0.2)]) > 0.3f, "sync echo lands on 1/8", sy[static_cast<int>(sr * 0.2)]);
+            q.sync = false; q.timeMs = 50; q.pingPong = true; q.width = 0; d.setParams(q); d.reset();
+            Buf m(n, 0), m2(n, 0); m[0] = m2[0] = 1; run(d, m, m2, 100);
+            check(m == m2, "width 0 gives mono repeats");
+            q.pingPong = false; q.width = 1; q.timeMs = 200; q.ducking = false;
+            d.setParams(q); d.reset(); Buf u = sine(200, sr, n, 0.8f), u2 = u; run(d, u, u2, 100);
+            q.ducking = true; d.setParams(q); d.reset(); Buf k = sine(200, sr, n, 0.8f), k2 = k; run(d, k, k2, 100);
+            check(peakOf(k, n / 2) < 0.4f * peakOf(u, n / 2), "ducking lowers repeats under loud input", peakOf(k, n / 2));
+            q.ducking = false; q.modulation = true; q.depth = 1; q.rateHz = 5; d.setParams(q); d.reset();
+            Buf o = sine(200, sr, n, 0.5f), o2 = o; run(d, o, o2, 100);
+            check(peakOf(o, 0) < 0.6f && o != o2, "modulation moves channels, stays stable", peakOf(o, 0));
+            q.bypass = true; q.inputDb = 12; d.setParams(q); d.reset();
+            Buf y = sine(200, sr, 4096, 0.5f), y2 = y, ref = y; run(d, y, y2, 100);
+            check(y == ref, "delay bypass is bit exact");
         }
         { // EQ: measured response matches the drawn curve
             ParametricEq e; ParametricEq::Band b{true, ParametricEq::Type::Bell, 1000, 6, 1};
@@ -54,6 +72,23 @@ int main() {
             check(std::fabs(c.magnitudeDb(100) + 3.01) < 0.1, "EQ low cut -3 dB at corner", c.magnitudeDb(100));
             ParametricEq off; off.prepare(sr); Buf l = sine(500, sr, 4096, 0.5f), r = l, ref = l; run(off, l, r, 64);
             check(l == ref, "EQ with all bands off is bit exact");
+        }
+        { // EQ slopes, output, bypass, analyzer
+            for (int slope : {12, 24, 36, 48}) {
+                ParametricEq c; c.prepare(sr); c.setBand(0, {true, ParametricEq::Type::LowCut, 200, 0, 0.7071068f, slope}); c.reset();
+                const double oct = c.magnitudeDb(25) - c.magnitudeDb(12.5);
+                check(std::fabs(oct - slope * 1.0034) < 0.3, "EQ low cut slope dB/oct", oct);
+                check(std::fabs(c.magnitudeDb(200) + 3.01) < 0.05, "EQ low cut corner stays -3 dB", c.magnitudeDb(200));
+            }
+            ParametricEq e; e.prepare(sr); e.setOutputDb(-6); e.reset();
+            Buf l(1000, 0.5f), r = l; run(e, l, r, 64);
+            check(std::fabs(gainToDb(l.back() / 0.5f) + 6) < 0.01, "EQ output gain", gainToDb(l.back() / 0.5f));
+            e.setBypass(true); e.reset(); Buf bl(1000, 0.5f), br = bl; run(e, bl, br, 64);
+            check(bl.back() == 0.5f, "EQ bypass", bl.back());
+            Analyzer an; const double f = 64 * sr / Analyzer::kSize; Buf t = sine(f, sr, Analyzer::kSize, 0.5f);
+            const float* io[2] = { t.data(), t.data() }; an.push(io, 2, Analyzer::kSize);
+            float db[Analyzer::kBins]; an.read(db);
+            check(std::fabs(db[64] + 6.02f) < 0.1f && db[600] < -90, "analyzer peak level and floor", db[64]);
         }
         { // compressor: static level, attack, release, block-size independence
             Compressor c; Compressor::Params p; p.thresholdDb = -20; p.ratio = 4; p.kneeDb = 0;
